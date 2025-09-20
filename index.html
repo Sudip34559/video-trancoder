@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>HLS Video Player with Quality Selection</title>
+    <style>
+      body {
+        font-family: Arial, sans-serif;
+        background-color: #000;
+        color: white;
+        padding: 20px;
+      }
+
+      .video-container {
+        max-width: 800px;
+        margin: 0 auto;
+        position: relative;
+      }
+
+      video {
+        width: 100%;
+        height: auto;
+        background-color: #000;
+      }
+
+      .controls {
+        margin-top: 15px;
+        display: flex;
+        align-items: center;
+        gap: 15px;
+      }
+
+      .quality-selector {
+        position: relative;
+      }
+
+      .quality-button {
+        background-color: #333;
+        color: white;
+        border: none;
+        padding: 8px 12px;
+        cursor: pointer;
+        border-radius: 4px;
+        font-size: 14px;
+      }
+
+      .quality-button:hover {
+        background-color: #555;
+      }
+
+      .quality-menu {
+        display: none;
+        position: absolute;
+        bottom: 100%;
+        left: 0;
+        background-color: #333;
+        border-radius: 4px;
+        box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
+        z-index: 1000;
+        min-width: 120px;
+      }
+
+      .quality-menu.show {
+        display: block;
+      }
+
+      .quality-option {
+        padding: 10px 15px;
+        cursor: pointer;
+        border-bottom: 1px solid #555;
+        transition: background-color 0.2s;
+      }
+
+      .quality-option:last-child {
+        border-bottom: none;
+      }
+
+      .quality-option:hover {
+        background-color: #555;
+      }
+
+      .quality-option.active {
+        background-color: #007bff;
+      }
+
+      .video-info {
+        margin-top: 10px;
+        font-size: 14px;
+        color: #ccc;
+      }
+
+      .loading {
+        text-align: center;
+        padding: 20px;
+      }
+
+      .error {
+        color: #ff6b6b;
+        background-color: #332;
+        padding: 15px;
+        border-radius: 4px;
+        margin-top: 10px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="video-container">
+      <video id="video" controls></video>
+
+      <div class="controls">
+        <div class="quality-selector">
+          <button class="quality-button" id="qualityBtn">Quality: Auto</button>
+          <div class="quality-menu" id="qualityMenu">
+            <div class="quality-option active" data-level="-1">Auto</div>
+          </div>
+        </div>
+
+        <div class="video-info" id="videoInfo">Loading video...</div>
+      </div>
+
+      <div class="error" id="error" style="display: none"></div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+    <script>
+      const video = document.getElementById("video");
+      const qualityBtn = document.getElementById("qualityBtn");
+      const qualityMenu = document.getElementById("qualityMenu");
+      const videoInfo = document.getElementById("videoInfo");
+      const errorDiv = document.getElementById("error");
+
+      // Your HLS stream URL
+      const hlsUrl =
+        "https://s3.ap-south-1.amazonaws.com/videos-edusathi.net/videos/1758284407122/hls/master.m3u8"; // Replace with your actual path
+
+      let hls;
+      let currentQuality = -1;
+
+      function initializePlayer() {
+        if (Hls.isSupported()) {
+          hls = new Hls({
+            enableWorker: true,
+            lowLatencyMode: true,
+          });
+
+          hls.loadSource(hlsUrl);
+          hls.attachMedia(video);
+
+          hls.on(Hls.Events.MANIFEST_PARSED, function (event, data) {
+            console.log(
+              "Manifest loaded, found " + data.levels.length + " quality levels"
+            );
+            setupQualitySelector(data.levels);
+            updateVideoInfo();
+          });
+
+          hls.on(Hls.Events.LEVEL_SWITCHED, function (event, data) {
+            console.log("Level switched to: " + data.level);
+            updateVideoInfo();
+          });
+
+          hls.on(Hls.Events.ERROR, function (event, data) {
+            console.error("HLS error:", data);
+            showError("Error loading video: " + data.details);
+          });
+
+          // Update quality button text when auto-switching
+          hls.on(Hls.Events.LEVEL_SWITCHED, function (event, data) {
+            if (hls.autoLevelEnabled) {
+              const level = hls.levels[data.level];
+              qualityBtn.textContent = `Quality: Auto (${level.height}p)`;
+            }
+          });
+        } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+          // Native HLS support (Safari)
+          video.src = hlsUrl;
+          setupBasicInfo();
+        } else {
+          showError("HLS is not supported in this browser");
+        }
+      }
+
+      function setupQualitySelector(levels) {
+        // Clear existing options except Auto
+        const autoOption = qualityMenu.querySelector('[data-level="-1"]');
+        qualityMenu.innerHTML = "";
+        qualityMenu.appendChild(autoOption);
+
+        // Add quality options
+        levels.forEach((level, index) => {
+          const option = document.createElement("div");
+          option.className = "quality-option";
+          option.setAttribute("data-level", index);
+          option.textContent = `${level.height}p (${Math.round(
+            level.bitrate / 1000
+          )}k)`;
+
+          option.addEventListener("click", () =>
+            selectQuality(index, option.textContent)
+          );
+          qualityMenu.appendChild(option);
+        });
+      }
+
+      function selectQuality(levelIndex, qualityText) {
+        if (hls) {
+          if (levelIndex === -1) {
+            hls.currentLevel = -1; // Auto
+            qualityBtn.textContent = "Quality: Auto";
+            currentQuality = -1;
+          } else {
+            hls.currentLevel = levelIndex;
+            qualityBtn.textContent = `Quality: ${qualityText}`;
+            currentQuality = levelIndex;
+          }
+
+          // Update active state
+          document
+            .querySelectorAll(".quality-option")
+            .forEach((opt) => opt.classList.remove("active"));
+          document
+            .querySelector(`[data-level="${levelIndex}"]`)
+            .classList.add("active");
+
+          hideQualityMenu();
+        }
+      }
+
+      function updateVideoInfo() {
+        if (hls && hls.levels.length > 0) {
+          const currentLevel = hls.levels[hls.currentLevel];
+          if (currentLevel) {
+            videoInfo.textContent = `Playing: ${currentLevel.width}x${
+              currentLevel.height
+            } @ ${Math.round(currentLevel.bitrate / 1000)}kbps`;
+          }
+        }
+      }
+
+      function setupBasicInfo() {
+        videoInfo.textContent = "Playing HLS stream (Safari native)";
+      }
+
+      function showError(message) {
+        errorDiv.textContent = message;
+        errorDiv.style.display = "block";
+      }
+
+      function hideQualityMenu() {
+        qualityMenu.classList.remove("show");
+      }
+
+      // Event listeners
+      qualityBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        qualityMenu.classList.toggle("show");
+      });
+
+      document.addEventListener("click", hideQualityMenu);
+
+      qualityMenu.addEventListener("click", (e) => {
+        e.stopPropagation();
+      });
+
+      // Initialize player when page loads
+      document.addEventListener("DOMContentLoaded", initializePlayer);
+
+      // Update video info periodically
+      setInterval(updateVideoInfo, 5000);
+    </script>
+  </body>
+</html>
